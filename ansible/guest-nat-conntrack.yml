@@ -1,0 +1,103 @@
+---
+- name: Persist and verify NAT connection tracking
+  hosts: proxmox
+  gather_facts: false
+  serial: 1
+
+  vars:
+    guest_tests:
+      pve1:
+        - { id: 9201, ip: "10.77.0.31" }
+        - { id: 9204, ip: "10.77.0.34" }
+      pve2:
+        - { id: 9202, ip: "10.77.0.32" }
+      pve3:
+        - { id: 9203, ip: "10.77.0.33" }
+
+  tasks:
+    - name: Verify existing configuration before modification
+      ansible.builtin.shell: |
+        set -eu
+        test "$(hostname -s)" = "{{ inventory_hostname }}"
+        test -f /etc/network/interfaces.d/sdi-vmbr1
+        grep -Fq 'address 10.77.0.1/24' /etc/network/interfaces.d/sdi-vmbr1
+        grep -Fxq 'enable: 0' /etc/pve/firewall/cluster.fw
+        iptables -t nat -C POSTROUTING \
+          -s 10.77.0.0/24 -o vmbr0 -j MASQUERADE
+      changed_when: false
+
+    - name: Persist connection-tracking rule on bridge startup
+      ansible.builtin.lineinfile:
+        path: /etc/network/interfaces.d/sdi-vmbr1
+        regexp: '^\s+post-up iptables -t raw .*fwbr\+'
+        insertafter: '^\s+post-up iptables -t nat '
+        line: '    post-up iptables -t raw -C PREROUTING -i fwbr+ -j CT --zone 1 2>/dev/null || iptables -t raw -I PREROUTING -i fwbr+ -j CT --zone 1'
+        backup: true
+
+    - name: Persist connection-tracking cleanup
+      ansible.builtin.lineinfile:
+        path: /etc/network/interfaces.d/sdi-vmbr1
+        regexp: '^\s+post-down iptables -t raw .*fwbr\+'
+        insertafter: '^\s+post-down iptables -t nat '
+        line: '    post-down iptables -t raw -D PREROUTING -i fwbr+ -j CT --zone 1 2>/dev/null || true'
+        backup: true
+
+    - name: Check network configuration syntax
+      ansible.builtin.command: ifquery vmbr1
+      changed_when: false
+
+    - name: Activate connection tracking without restarting networking
+      ansible.builtin.shell: |
+        set -eu
+        if iptables -t raw -C PREROUTING \
+            -i fwbr+ -j CT --zone 1 2>/dev/null; then
+          echo "CT RULE ALREADY ACTIVE"
+        else
+          iptables -t raw -I PREROUTING \
+            -i fwbr+ -j CT --zone 1
+          echo "CT RULE ADDED"
+        fi
+      register: ct_rule
+      changed_when: "'CT RULE ADDED' in ct_rule.stdout"
+
+    - name: Verify active connection-tracking rule
+      ansible.builtin.command:
+        argv:
+          - iptables
+          - -t
+          - raw
+          - -C
+          - PREROUTING
+          - -i
+          - fwbr+
+          - -j
+          - CT
+          - --zone
+          - "1"
+      changed_when: false
+
+    - name: Verify all WordPress guest networks
+      ansible.builtin.shell: |
+        set -eu
+
+        pct status {{ item.id }} | grep -Fxq 'status: running'
+
+        pct exec {{ item.id }} -- ping -c 2 -W 3 1.1.1.1 >/dev/null
+
+        pct exec {{ item.id }} -- getent ahostsv4 deb.debian.org >/dev/null
+
+        pct exec {{ item.id }} -- curl -4 -fsSI \
+          --max-time 15 https://deb.debian.org/ >/dev/null
+
+        curl -4 -fsS --max-time 10 \
+          -o /dev/null http://{{ item.ip }}/
+
+        echo "NETWORK PASS: {{ item.id }} ({{ item.ip }})"
+      loop: "{{ guest_tests[inventory_hostname] }}"
+      register: network_tests
+      changed_when: false
+
+    - name: Show verification results
+      ansible.builtin.debug:
+        msg: "{{ item.stdout }}"
+      loop: "{{ network_tests.results }}"

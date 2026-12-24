@@ -1,0 +1,26 @@
+---
+# Gate 03 v0.1. Read-only command streamed over SSH (no remote script staging).
+- name: Gate 03 storage preflight for one explicitly selected node
+  hosts: proxmox
+  gather_facts: false
+  serial: 1
+  vars:
+    osd_size_gib: 380  # Planning assumption, not approval for partition creation
+  pre_tasks:
+    - name: Require explicit inventory limit to exactly one node
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - inventory_hostname in ['pve1', 'pve2', 'pve3']
+        fail_msg: "Use --limit pve1 (or pve2 / pve3); one node at a time."
+  tasks:
+    - name: Run read-only partition planner over SSH without remote script staging
+      ansible.builtin.raw: |
+        bash -s -- --check --node {{ inventory_hostname | quote }} --disk /dev/sda --size-gib {{ osd_size_gib | int }} <<'SDI_GATE03_SCRIPT'
+        {{ lookup('ansible.builtin.file', playbook_dir + '/../scripts/create-osd-partition.sh') }}
+        SDI_GATE03_SCRIPT
+      register: storage_check
+      changed_when: false
+    - name: Show partition plan
+      ansible.builtin.debug:
+        var: storage_check.stdout_lines

@@ -1,0 +1,106 @@
+---
+- name: Install Dolibarr CRM on Debian VMs
+  hosts: crm
+  gather_facts: true
+  serial: 1
+  become: true
+
+  tasks:
+    - name: Require Debian 13
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Debian"
+          - ansible_distribution_major_version == "13"
+
+    - name: Check guest clock
+      ansible.builtin.command: date +%Y
+      register: guest_year
+      changed_when: false
+
+    - name: Reject incorrect guest clock
+      ansible.builtin.assert:
+        that:
+          - guest_year.stdout | int >= 2026
+        fail_msg: "Guest clock is incorrect. Correct time synchronization before installing packages."
+
+    - name: Install Docker and Compose
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose
+          - openssl
+          - curl
+          - ca-certificates
+        state: present
+        update_cache: true
+
+    - name: Enable Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Create deployment directory
+      ansible.builtin.file:
+        path: /opt/sdi/dolibarr
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Generate unique persistent credentials
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        db="$(openssl rand -hex 24)"
+        admin="$(openssl rand -hex 24)"
+        instance="$(openssl rand -hex 24)"
+        printf 'DB_PASS=%s\nADMIN_PASS=%s\nINSTANCE_ID=%s\nCRM_IP=%s\n' \
+          "$db" "$admin" "$instance" "{{ crm_ip }}" \
+          > /opt/sdi/dolibarr/.env
+      args:
+        creates: /opt/sdi/dolibarr/.env
+      no_log: true
+
+    - name: Install Docker Compose configuration
+      ansible.builtin.copy:
+        src: files/dolibarr-compose.yml
+        dest: /opt/sdi/dolibarr/compose.yml
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Start MariaDB and Dolibarr
+      ansible.builtin.command:
+        cmd: docker-compose -f compose.yml up -d
+        chdir: /opt/sdi/dolibarr
+
+    - name: Verify Dolibarr database tables
+      ansible.builtin.shell: |
+        set -o pipefail
+        docker-compose -f compose.yml exec -T db sh -c \
+          'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE" -N -e "SHOW TABLES" | wc -l' \
+          | awk '$1 >= 20 {exit 0} {exit 1}'
+      args:
+        chdir: /opt/sdi/dolibarr
+        executable: /bin/bash
+      register: schema_check
+      until: schema_check.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Verify Dolibarr HTTP availability
+      ansible.builtin.uri:
+        url: "http://{{ crm_ip }}/"
+        follow_redirects: all
+        status_code: 200
+        timeout: 15
+      register: web_check
+      until: web_check.status == 200
+      retries: 60
+      delay: 10
+
+    - name: Report successful deployment
+      ansible.builtin.debug:
+        msg: "DOLIBARR PASS — {{ inventory_hostname }} at http://{{ crm_ip }}/"

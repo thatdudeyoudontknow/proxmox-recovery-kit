@@ -1,0 +1,74 @@
+---
+- name: Configure two SSH-key users per WordPress LXC
+  hosts: proxmox
+  gather_facts: false
+  serial: 1
+
+  vars:
+    guests:
+      pve1:
+        - { id: 9201, name: wp-client1, site: 1 }
+        - { id: 9204, name: wp-client4, site: 4 }
+      pve2:
+        - { id: 9202, name: wp-client2, site: 2 }
+      pve3:
+        - { id: 9203, name: wp-client3, site: 3 }
+
+  tasks:
+    - name: Copy setup script and public keys to Proxmox
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop:
+        - src: ../scripts/configure-wordpress-ssh.sh
+          dest: /root/sdi-wp-ssh-setup.sh
+        - src: "{{ lookup('env', 'HOME') }}/.ssh/sdi_wp_ops.pub"
+          dest: /root/sdi_wp_ops.pub
+        - src: "{{ lookup('env', 'HOME') }}/.ssh/sdi_wp_audit.pub"
+          dest: /root/sdi_wp_audit.pub
+
+    - name: Verify container identity
+      ansible.builtin.command:
+        argv: [pct, config, "{{ item.id | string }}"]
+      register: configs
+      changed_when: false
+      failed_when: >
+        configs.rc != 0 or
+        ('hostname: ' ~ item.name) not in configs.stdout
+      loop: "{{ guests[inventory_hostname] }}"
+
+    - name: Copy setup script and public keys into containers
+      ansible.builtin.command:
+        argv:
+          - pct
+          - push
+          - "{{ item.0.id | string }}"
+          - "{{ item.1 }}"
+          - "{{ item.1 }}"
+      loop: "{{ guests[inventory_hostname] | product(files) | list }}"
+      vars:
+        files:
+          - /root/sdi-wp-ssh-setup.sh
+          - /root/sdi_wp_ops.pub
+          - /root/sdi_wp_audit.pub
+
+    - name: Configure SSH accounts
+      ansible.builtin.command:
+        argv:
+          - pct
+          - exec
+          - "{{ item.id | string }}"
+          - --
+          - bash
+          - /root/sdi-wp-ssh-setup.sh
+          - "{{ item.site | string }}"
+      loop: "{{ guests[inventory_hostname] }}"
+      register: results
+
+    - name: Display results
+      ansible.builtin.debug:
+        msg: "{{ item.stdout_lines }}"
+      loop: "{{ results.results }}"

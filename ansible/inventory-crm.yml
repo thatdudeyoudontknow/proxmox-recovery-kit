@@ -1,0 +1,22 @@
+all:
+  children:
+    crm:
+      vars:
+        ansible_user: debian
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+      hosts:
+        crm1:
+          ansible_host: 10.77.0.41
+          crm_ip: 10.77.0.41
+          ansible_ssh_common_args: "-o ProxyJump=root@192.168.50.11 -o StrictHostKeyChecking=yes"
+
+        crm2:
+          ansible_host: 10.77.0.42
+          crm_ip: 10.77.0.42
+          ansible_ssh_common_args: "-o ProxyJump=root@192.168.50.12 -o StrictHostKeyChecking=yes"
+
+        crm3:
+          ansible_host: 10.77.0.43
+          crm_ip: 10.77.0.43
+          ansible_ssh_common_args: "-o ProxyJump=root@192.168.50.13 -o StrictHostKeyChecking=yes"

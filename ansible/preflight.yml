@@ -1,0 +1,24 @@
+---
+- name: Collect proof of current node status without changing hosts
+  hosts: proxmox
+  gather_facts: false
+  tasks:
+    - name: Test host SSH and Python
+      ansible.builtin.ping:
+    - name: Collect safe system diagnostics
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo '=== HOST ==='; hostname -f
+        echo '=== PVE ==='; pveversion
+        echo '=== IP ==='; ip -br addr
+        echo '=== ROUTE ==='; ip route
+        echo '=== DISKS ==='; lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS
+        echo '=== CLUSTER ==='; pvecm status || true
+        echo '=== CEPH ==='; command -v ceph >/dev/null && ceph -s || true
+      args:
+        executable: /bin/bash
+      register: system_check
+      changed_when: false
+    - name: Show current state
+      ansible.builtin.debug:
+        var: system_check.stdout_lines

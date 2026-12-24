@@ -1,0 +1,64 @@
+---
+- name: Install WordPress on the four existing LXCs
+  hosts: proxmox
+  gather_facts: false
+  serial: 1
+
+  vars:
+    guests:
+      pve1:
+        - { id: 9201, name: wp-client1, ip: "10.77.0.31" }
+        - { id: 9204, name: wp-client4, ip: "10.77.0.34" }
+      pve2:
+        - { id: 9202, name: wp-client2, ip: "10.77.0.32" }
+      pve3:
+        - { id: 9203, name: wp-client3, ip: "10.77.0.33" }
+
+  tasks:
+    - name: Copy installation script to Proxmox host
+      ansible.builtin.copy:
+        src: ../scripts/install-wordpress-in-lxc.sh
+        dest: /root/sdi-wordpress-install.sh
+        mode: '0700'
+
+    - name: Verify container identity
+      ansible.builtin.command:
+        argv:
+          - pct
+          - config
+          - "{{ item.id | string }}"
+      register: container_config
+      changed_when: false
+      failed_when: >
+        container_config.rc != 0 or
+        ('hostname: ' ~ item.name) not in container_config.stdout
+      loop: "{{ guests[inventory_hostname] }}"
+
+    - name: Copy script into container
+      ansible.builtin.command:
+        argv:
+          - pct
+          - push
+          - "{{ item.id | string }}"
+          - /root/sdi-wordpress-install.sh
+          - /root/sdi-wordpress-install.sh
+      loop: "{{ guests[inventory_hostname] }}"
+
+    - name: Install and initialize WordPress
+      ansible.builtin.command:
+        argv:
+          - pct
+          - exec
+          - "{{ item.id | string }}"
+          - --
+          - bash
+          - /root/sdi-wordpress-install.sh
+          - "{{ item.ip }}"
+          - "{{ item.name }}"
+      loop: "{{ guests[inventory_hostname] }}"
+      register: installs
+
+    - name: Display installation results
+      ansible.builtin.debug:
+        msg: "{{ item.stdout_lines[-1] }}"
+      loop: "{{ installs.results }}"

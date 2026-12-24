@@ -1,0 +1,48 @@
+rule_files:
+  - sdi-alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: WordPress outage and recovery
+    interval: 15s
+    input_series:
+      - series: 'sdi_app_http_up{vmid="9201",app="wordpress",node="pve1"}'
+        values: '1+0x4 0+0x8 1+0x8'
+
+    alert_rule_test:
+      - eval_time: 1m45s
+        alertname: SDIApplicationDown
+        exp_alerts: []
+
+      - eval_time: 2m30s
+        alertname: SDIApplicationDown
+        exp_alerts:
+          - exp_labels:
+              vmid: "9201"
+              app: wordpress
+              node: pve1
+              severity: critical
+            exp_annotations:
+              summary: "Application 9201 unavailable"
+              description: "HTTP probe has failed for at least 1 minute."
+
+      - eval_time: 4m
+        alertname: SDIApplicationDown
+        exp_alerts: []
+
+  - name: Proxmox node outage
+    interval: 15s
+    input_series:
+      - series: 'sdi_node_online{node="pve3"}'
+        values: '1+0x4 0+0x8'
+
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: SDINodeOffline
+        exp_alerts:
+          - exp_labels:
+              node: pve3
+              severity: critical
+            exp_annotations:
+              summary: "Proxmox node pve3 offline"

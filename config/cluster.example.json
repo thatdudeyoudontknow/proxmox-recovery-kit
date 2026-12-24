@@ -1,0 +1,34 @@
+{
+  "cluster_name": "lab-cluster",
+  "domain": "lab.local",
+  "subnet": "192.168.50.0/24",
+  "gateway": "192.168.50.1",
+  "dns": "8.8.8.8",
+  "network_mode": "access",
+  "vlan_id": 50,
+  "nic": "ens18",
+  "install_disk": "sda",
+  "os_hdsize_gib": 100,
+  "mailto": "admin@example.org",
+  "ssh_public_key": "ssh-ed25519 AAAAreplaceWithYourOwnPublicKey",
+  "nodes": [
+    {
+      "name": "pve1",
+      "fqdn": "pve1.lab.local",
+      "ip": "192.168.50.11",
+      "outer_vmid": "9001"
+    },
+    {
+      "name": "pve2",
+      "fqdn": "pve2.lab.local",
+      "ip": "192.168.50.12",
+      "outer_vmid": "9002"
+    },
+    {
+      "name": "pve3",
+      "fqdn": "pve3.lab.local",
+      "ip": "192.168.50.13",
+      "outer_vmid": "9003"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+groups:
+  - name: sdi_health
+    interval: 15s
+    rules:
+
+      - alert: SDIApplicationDown
+        expr: sdi_app_http_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Application {{ $labels.vmid }} unavailable'
+          description: 'HTTP probe has failed for at least 1 minute.'
+
+      - alert: SDIManagedGuestStopped
+        expr: sdi_guest_running{vmid=~"920[1-4]|930[1-3]"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Customer guest {{ $labels.vmid }} stopped'
+
+      - alert: SDINodeOffline
+        expr: sdi_node_online == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Proxmox node {{ $labels.node }} offline'
+
+      - alert: SDIClusterScrapeDown
+        expr: up{job="sdi-pve-cluster"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Proxmox monitoring target unavailable'
+
+      - alert: SDIApplicationCollectorStale
+        expr: time() - sdi_app_collection_timestamp_seconds > 120
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Application health collection is stale'
+
+      - alert: SDIInventoryCollectorStale
+        expr: time() - sdi_collection_timestamp_seconds > 120
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Proxmox inventory collection is stale'

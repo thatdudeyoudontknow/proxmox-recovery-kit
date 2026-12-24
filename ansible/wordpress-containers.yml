@@ -1,0 +1,143 @@
+---
+- name: Provision four WordPress LXC containers
+  hosts: proxmox
+  gather_facts: false
+  serial: 1
+
+  vars:
+    template_name: debian-13-standard_13.6-1_amd64.tar.zst
+    wordpress_guests:
+      pve1:
+        - { id: 9201, name: wp-client1, ip: "10.77.0.31" }
+        - { id: 9204, name: wp-client4, ip: "10.77.0.34" }
+      pve2:
+        - { id: 9202, name: wp-client2, ip: "10.77.0.32" }
+      pve3:
+        - { id: 9203, name: wp-client3, ip: "10.77.0.33" }
+
+  tasks:
+    - name: Verify target node, bridge and Ceph storage
+      ansible.builtin.shell: |
+        set -eu
+        test "$(hostname -s)" = "{{ inventory_hostname }}"
+        ip -4 addr show vmbr1 | grep -Fq "10.77.0.1/24"
+        pvesm status | awk '
+          $1=="sdi-rbd" && $3=="active" {found=1}
+          END {exit !found}
+        '
+        grep -A4 '^rbd: sdi-rbd' /etc/pve/storage.cfg |
+          grep -Eq 'content .*rootdir'
+      changed_when: false
+
+    - name: Read existing cluster guest IDs
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - get
+          - /cluster/resources
+          - --type
+          - vm
+          - --output-format
+          - json
+      register: cluster_resources
+      changed_when: false
+
+    - name: Refuse existing guest IDs
+      ansible.builtin.assert:
+        that:
+          - "(cluster_resources.stdout | from_json | selectattr('vmid', 'equalto', item.id) | list | length) == 0"
+        fail_msg: "Guest ID {{ item.id }} already exists. Stop."
+      loop: "{{ wordpress_guests[inventory_hostname] }}"
+
+    - name: Check Debian template
+      ansible.builtin.stat:
+        path: "/var/lib/vz/template/cache/{{ template_name }}"
+      register: existing_template
+
+    - name: Refresh template catalog when needed
+      ansible.builtin.command: pveam update
+      when: not existing_template.stat.exists
+
+    - name: Download Debian template when needed
+      ansible.builtin.command:
+        argv:
+          - pveam
+          - download
+          - local
+          - "{{ template_name }}"
+      when: not existing_template.stat.exists
+
+    - name: Create WordPress containers
+      ansible.builtin.command:
+        argv:
+          - pct
+          - create
+          - "{{ item.id | string }}"
+          - "local:vztmpl/{{ template_name }}"
+          - --hostname
+          - "{{ item.name }}"
+          - --ostype
+          - debian
+          - --cores
+          - "1"
+          - --memory
+          - "1024"
+          - --swap
+          - "512"
+          - --rootfs
+          - "sdi-rbd:30"
+          - --unprivileged
+          - "1"
+          - --features
+          - "nesting=1"
+          - --net0
+          - "name=eth0,type=veth,bridge=vmbr1,ip={{ item.ip }}/24,gw=10.77.0.1,rate=6.25,firewall=1"
+          - --nameserver
+          - "8.8.8.8"
+          - --onboot
+          - "1"
+      loop: "{{ wordpress_guests[inventory_hostname] }}"
+
+    - name: Start WordPress containers
+      ansible.builtin.command:
+        argv:
+          - pct
+          - start
+          - "{{ item.id | string }}"
+      loop: "{{ wordpress_guests[inventory_hostname] }}"
+
+    - name: Verify containers boot successfully
+      ansible.builtin.command:
+        argv:
+          - pct
+          - exec
+          - "{{ item.id | string }}"
+          - --
+          - systemctl
+          - is-system-running
+      register: system_health
+      until: system_health.rc == 0
+      retries: 12
+      delay: 5
+      loop: "{{ wordpress_guests[inventory_hostname] }}"
+
+    - name: Verify container internet access
+      ansible.builtin.command:
+        argv:
+          - pct
+          - exec
+          - "{{ item.id | string }}"
+          - --
+          - ping
+          - -c
+          - "2"
+          - -W
+          - "2"
+          - 1.1.1.1
+      changed_when: false
+      loop: "{{ wordpress_guests[inventory_hostname] }}"
+
+    - name: Confirm provisioned guests
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} provisioned {{ item.name }} ({{ item.id }}) at {{ item.ip }}"
+      loop: "{{ wordpress_guests[inventory_hostname] }}"

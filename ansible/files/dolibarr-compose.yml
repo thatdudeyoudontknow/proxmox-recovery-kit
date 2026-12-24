@@ -1,0 +1,49 @@
+services:
+  db:
+    image: mariadb:11.8.9
+    restart: unless-stopped
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_DATABASE: dolidb
+      MARIADB_USER: dolibarr
+      MARIADB_PASSWORD: ${DB_PASS:?required}
+    volumes:
+      - ./data/db:/var/lib/mysql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  web:
+    image: dolibarr/dolibarr:24.0.2
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DOLI_INSTALL_AUTO: "1"
+      DOLI_INIT_DEMO: "0"
+      DOLI_DB_HOST: db
+      DOLI_DB_NAME: dolidb
+      DOLI_DB_USER: dolibarr
+      DOLI_DB_PASSWORD: ${DB_PASS:?required}
+      DOLI_ADMIN_LOGIN: crmadmin
+      DOLI_ADMIN_PASSWORD: ${ADMIN_PASS:?required}
+      DOLI_INSTANCE_UNIQUE_ID: ${INSTANCE_ID:?required}
+      DOLI_URL_ROOT: http://${CRM_IP:?required}
+      PHP_INI_DATE_TIMEZONE: Europe/Amsterdam
+    ports:
+      - "${CRM_IP}:80:80"
+    volumes:
+      - ./data/documents:/var/www/documents
+      - ./data/custom:/var/www/html/custom
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge

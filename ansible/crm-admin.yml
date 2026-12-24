@@ -1,0 +1,61 @@
+---
+- name: Configure dedicated CRM Linux administrators
+  hosts: crm
+  become: true
+  gather_facts: false
+  serial: 1
+
+  tasks:
+    - name: Verify CRM hostname
+      ansible.builtin.command: hostname -s
+      register: actual_hostname
+      changed_when: false
+
+    - name: Refuse unexpected target
+      ansible.builtin.assert:
+        that:
+          - actual_hostname.stdout == 'sdi-' ~ inventory_hostname
+
+    - name: Create CRM administrator
+      ansible.builtin.user:
+        name: crmops
+        comment: SDI CRM System Administrator
+        shell: /bin/bash
+        create_home: true
+        groups: sudo
+        append: true
+        password_lock: true
+        state: present
+
+    - name: Create SSH directory
+      ansible.builtin.file:
+        path: /home/crmops/.ssh
+        state: directory
+        owner: crmops
+        group: crmops
+        mode: '0700'
+
+    - name: Configure SSH public key
+      ansible.builtin.copy:
+        content: "{{ lookup('file', lookup('env', 'HOME') + '/.ssh/sdi_crm_admin.pub') | trim }}\n"
+        dest: /home/crmops/.ssh/authorized_keys
+        owner: crmops
+        group: crmops
+        mode: '0600'
+
+    - name: Configure passwordless administrative privileges
+      ansible.builtin.copy:
+        content: "crmops ALL=(ALL) NOPASSWD:ALL\n"
+        dest: /etc/sudoers.d/sdi-crmops
+        owner: root
+        group: root
+        mode: '0440'
+        validate: '/usr/sbin/visudo -cf %s'
+
+    - name: Validate SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Report completed configuration
+      ansible.builtin.debug:
+        msg: "CRM ADMIN CONFIGURED — {{ inventory_hostname }}"

@@ -1,0 +1,52 @@
+---
+- name: Configure private guest NAT on remaining Proxmox nodes
+  hosts: pve2,pve3
+  gather_facts: false
+  serial: 1
+
+  tasks:
+    - name: Check safe target
+      ansible.builtin.shell: |
+        set -eu
+        test "$(hostname -s)" = "{{ inventory_hostname }}"
+        ip -4 -o addr show vmbr0 | grep -Fq ' {{ ansible_host }}/24 '
+        test ! -e /sys/class/net/vmbr1
+        test ! -e /etc/network/interfaces.d/sdi-vmbr1
+        test ! -e /etc/sysctl.d/99-sdi-guest-forwarding.conf
+        test -z "$(ip -4 route show 10.77.0.0/24)"
+        grep -Fq 'source /etc/network/interfaces.d/*' /etc/network/interfaces
+        command -v iptables >/dev/null
+      changed_when: false
+
+    - name: Persist IPv4 forwarding
+      ansible.builtin.copy:
+        src: files/99-sdi-guest-forwarding.conf
+        dest: /etc/sysctl.d/99-sdi-guest-forwarding.conf
+        mode: '0644'
+
+    - name: Install private bridge configuration
+      ansible.builtin.copy:
+        src: files/sdi-vmbr1
+        dest: /etc/network/interfaces.d/sdi-vmbr1
+        mode: '0644'
+
+    - name: Activate forwarding
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/99-sdi-guest-forwarding.conf
+
+    - name: Bring up guest bridge
+      ansible.builtin.command: ifup vmbr1
+
+    - name: Verify guest NAT
+      ansible.builtin.shell: |
+        set -eu
+        ip -4 addr show vmbr1 | grep -Fq '10.77.0.1/24'
+        test "$(sysctl -n net.ipv4.ip_forward)" = 1
+        iptables -t nat -C POSTROUTING \
+          -s 10.77.0.0/24 -o vmbr0 -j MASQUERADE
+        echo "GUEST NAT READY"
+      changed_when: false
+      register: guest_network_result
+
+    - name: Show result
+      ansible.builtin.debug:
+        var: guest_network_result.stdout

@@ -1,0 +1,31 @@
+---
+# New cluster ONLY. Never run on an existing multi-node cluster for node recovery.
+- name: Create an entirely new Proxmox cluster on bootstrap node
+  hosts: bootstrap
+  gather_facts: false
+  tasks:
+    - name: Require explicit new cluster approval
+      ansible.builtin.assert:
+        that:
+          - approve_new_cluster | default('') == 'YES_NEW_EMPTY_CLUSTER'
+        fail_msg: 'Run with -e approve_new_cluster=YES_NEW_EMPTY_CLUSTER only after confirming empty hosts.'
+    - name: Check whether a cluster exists already
+      ansible.builtin.stat:
+        path: /etc/pve/corosync.conf
+      register: existing_cluster
+    - name: Refuse to overwrite cluster state
+      ansible.builtin.assert:
+        that: not existing_cluster.stat.exists
+        fail_msg: 'Existing Corosync config detected. Do not use new-cluster bootstrap.'
+    - name: Create new cluster
+      ansible.builtin.command:
+        argv: [pvecm, create, '{{ cluster_name }}']
+      register: created
+      changed_when: created.rc == 0
+    - name: Read cluster status
+      ansible.builtin.command: pvecm status
+      changed_when: false
+      register: status
+    - name: Print status
+      ansible.builtin.debug:
+        var: status.stdout_lines

@@ -1,0 +1,36 @@
+---
+# Run only after all nodes have joined and cluster status is Quorate: Yes.
+# Does not initialize Ceph or create OSDs/pools.
+- name: Install Ceph Tentacle packages on a verified existing cluster
+  hosts: proxmox
+  serial: 1
+  gather_facts: false
+  tasks:
+    - name: Require explicit package installation approval
+      ansible.builtin.assert:
+        that:
+          - approve_ceph_packages | default('') == 'YES_INSTALL_TENTACLE'
+          - groups['proxmox'] | length >= 3
+        fail_msg: 'Need >=3 nodes and explicit approval; this is NOT a Ceph upgrade playbook.'
+    - name: Confirm cluster quorum
+      ansible.builtin.command: pvecm status
+      register: cluster_status
+      changed_when: false
+    - name: Assert quorate
+      ansible.builtin.assert:
+        that: "'Quorate:          Yes' in cluster_status.stdout or cluster_status.stdout is search('Quorate:\\s+Yes')"
+    - name: Ensure Ceph was not already installed with a different release
+      ansible.builtin.shell: "dpkg-query -W -f='${Version}' ceph-mon 2>/dev/null || true"
+      changed_when: false
+      register: ceph_version
+    - name: Stop if Ceph is already installed (no implicit upgrades)
+      ansible.builtin.assert:
+        that: ceph_version.stdout | trim == ''
+        fail_msg: 'Detected Ceph already installed; review installed release and use a proper upgrade procedure.'
+    - name: Install Ceph Tentacle via Proxmox
+      ansible.builtin.command:
+        cmd: pveceph install --repository no-subscription --version tentacle
+        stdin: "Y"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+        APT_LISTCHANGES_FRONTEND: none

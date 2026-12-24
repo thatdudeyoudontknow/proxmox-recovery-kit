@@ -1,0 +1,57 @@
+---
+- name: Configure automatic CRM snapshots
+  hosts: proxmox
+  gather_facts: false
+
+  tasks:
+    - name: Install snapshot script
+      ansible.builtin.copy:
+        src: ../scripts/sdi-crm-snapshots.sh
+        dest: /usr/local/sbin/sdi-crm-snapshots
+        owner: root
+        group: root
+        mode: '0750'
+
+    - name: Install snapshot service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/sdi-crm-snapshot.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=SDI CRM VM Daily Snapshots
+          After=pve-cluster.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/sdi-crm-snapshots
+          TimeoutStartSec=30min
+
+    - name: Install snapshot timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/sdi-crm-snapshot.timer
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Check CRM Daily Snapshots Hourly
+
+          [Timer]
+          OnCalendar=hourly
+          Persistent=true
+          AccuracySec=1min
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable automatic snapshots
+      ansible.builtin.systemd:
+        name: sdi-crm-snapshot.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Verify timer is active
+      ansible.builtin.command:
+        cmd: systemctl is-active sdi-crm-snapshot.timer
+      register: timer_status
+      changed_when: false
+      failed_when: timer_status.stdout != 'active'
