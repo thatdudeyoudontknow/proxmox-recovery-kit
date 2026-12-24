@@ -1,0 +1,24 @@
+.secrets/
+generated/
+output/
+base-iso/
+.venv/
+__pycache__/
+*.pyc
+*.iso
+*.log
+*.retry
+*.backup
+*.zip
+*.hash
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.sqlite
+.env
+.env.*
+
+# your own settings
+config/cluster.json
